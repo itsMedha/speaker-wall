@@ -9,6 +9,7 @@ Turn every phone in the room into one speaker. One person hosts and plays the mu
 - On Android, install the app and it appears in YouTube's Share menu.
 - A room survives a refresh: reopen it within six hours and the queue and speakers come back.
 - Or add audio files from the host's phone. They go straight from phone to phone and stay in tighter sync.
+- Songs from files have no ads and keep playing with the screen locked. YouTube songs need the page on screen.
 - It can't play from Spotify or Apple Music.
 
 ## Search

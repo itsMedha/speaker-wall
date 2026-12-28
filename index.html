@@ -233,7 +233,7 @@ dialog small{font-size:14px;display:block;font-weight:400}
   </form>
   <div id="gLive" hidden>
     <p id="gSong"></p>
-    <p style="font-size:15px">Turn your media volume up and keep this page open. If the phone locks, the music can stop.</p>
+    <p style="font-size:15px" id="gTip"></p>
     <button id="gLeave">Leave</button>
   </div>
 </main>
@@ -352,6 +352,28 @@ class Engine {
   }
   peak() { this.meter.getByteTimeDomainData(this.wave); let m = 0; for (const x of this.wave) m = Math.max(m, Math.abs(x - 128)); return m / 128; }
 }
+/* ---------- Playing with the screen locked or another app open ----------
+   Web Audio alone gets paused in the background. A near-silent track playing beside it makes the
+   phone treat this page as a music player, with lock-screen controls. Songs from files only: YouTube stops itself. */
+class Background {
+  constructor(engine, on) {
+    this.engine = engine;
+    const sr = 8000, n = sr * 10, v = new DataView(new ArrayBuffer(44 + n)), w = (o, t) => [...t].forEach((x, i) => v.setUint8(o + i, x.charCodeAt(0)));
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, i % 400 ? 128 : 129);
+    this.a = new Audio(URL.createObjectURL(new Blob([v.buffer], { type: 'audio/wav' }))); this.a.loop = true;
+    this.a.play().then(() => { if (!this.want) this.a.pause(); }).catch(() => {});       // unlocks it while the tap that got us here still counts
+    if ('mediaSession' in navigator) for (const k of ['play', 'pause', 'nexttrack', 'previoustrack']) try { navigator.mediaSession.setActionHandler(k, on[k] || null); } catch {}
+  }
+  set(on, title) {
+    this.want = on;
+    if (on) { if (this.a.paused) this.a.play().catch(() => {}); } else this.a.pause();
+    if (!('mediaSession' in navigator)) return;
+    if (title && title !== this.title && window.MediaMetadata) { this.title = title; navigator.mediaSession.metadata = new MediaMetadata({ title, artist: 'Speaker Wall', artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); }
+    navigator.mediaSession.playbackState = on ? 'playing' : title ? 'paused' : 'none';
+  }
+}
+
 /* ---------- YouTube: every phone runs its own player and steers it to host time ---------- */
 class Video {
   constructor(box, clock, on) { this.box = box; this.clock = clock; this.on = on; this.st = null; this.id = null; this.ready = null; this.trim = 0; this.vol = 1; this.p = null; this.live = false; this.errs = []; this.hold = 0; this.key = null; this.blocked = false; this.tries = 0; setInterval(() => this.tick(), 200); }
@@ -457,6 +479,7 @@ function runHost(saved, shared) {
   const now = () => performance.now();
   const speakers = new Map(), banned = new Set();
   let queue = [], cur = null, state = { id: null, playing: false, startAt: 0 }, paused = 0, waiting = false, seeking = false, nextNum = 2, note = '', tap = false;
+  const back = new Background(engine, { play: () => { engine.ctx.resume(); if (!state.playing) toggle(); }, pause: () => { if (state.playing) toggle(); }, nexttrack: () => step(1), previoustrack: () => step(-1) });
   let code = saved?.code || rid(6), again = saved ? 8 : 0;
   const known = new Map((saved?.sp || []).map(k => [k.key, k])); if (saved) nextNum = saved.next || 2;
   let online = false, peer = null;
@@ -544,7 +567,7 @@ function runHost(saved, shared) {
   function commit(playing, pos) {
     paused = pos;
     state = { id: cur ? cur.id : null, yt: cur?.yt || null, playing, startAt: playing ? now() + LEAD - pos * 1000 : 0 };
-    engine.state = state; engine.tick(); video.set(state); broadcast(); draw();
+    engine.state = state; engine.tick(); video.set(state); back.set(playing && !cur?.yt, cur?.name); broadcast(); draw();
   }
   const late = () => [...speakers.values()].filter(s => s.on && s.ctl?.open && s.ready !== cur?.id);
   const hostReady = () => cur && (cur.yt ? video.ready === cur.yt : engine.bufId === cur.id);
@@ -819,7 +842,7 @@ function runGuest(code) {
   const box = $('guest'); $('gConeBox').prepend(cone());
   $('gSub').textContent = 'Room ' + code; $('gName').value = store(local, 'sw-name') || '';
   let key = store(session, 'sw-key'); if (!key) store(session, 'sw-key', key = rid(16));
-  let engine = null, peer = null, ctl = null, file = null, gone = false, linked = false, seen = 0, state = {}, cfg = { on: true, vol: 1, trim: 0 }, pings = [], off = null, decoding = null, retry = 0, failed = null, why = '', tap = false;
+  let engine = null, back = null, peer = null, ctl = null, file = null, gone = false, linked = false, seen = 0, state = {}, cfg = { on: true, vol: 1, trim: 0 }, pings = [], off = null, decoding = null, retry = 0, failed = null, why = '', tap = false;
   const songs = new Map(); let inc = null;
   const video = new Video($('gVid'), () => off, {
     ready: () => { if (state.yt) { if (failed === state.id) failed = null; say({ t: 'ready', id: state.id }); draw(); } },
@@ -838,6 +861,7 @@ function runGuest(code) {
     box.classList.toggle('off', gone || !linked || !cfg.on);
     $('gState').textContent = gone ? 'You’ve left' : !linked ? 'Connecting' : !cfg.on ? 'Off for now' : failed === state.id && state.id ? 'Can’t play this one' : tap ? 'Tap the video' : state.playing ? 'You’re playing' : 'You’re a speaker';
     $('gSub').textContent = gone || (!linked ? WHY[why] || 'Looking for room ' + code : !cfg.on ? 'The host switched this phone off.' : tap ? 'Your phone needs one tap on the video before it can play sound.' : state.waiting ? 'Getting the song ready' : state.playing ? '' : 'Waiting for the host to press play.');
+    $('gTip').textContent = state.yt ? 'Turn your media volume up and keep this page on screen. YouTube songs stop if you leave it.' : 'Turn your media volume up. Don’t close this page. The music should carry on if you lock the phone.';
     $('gSong').textContent = linked && !gone && state.name || '';
   }
   function better() { let b = null; for (const p of pings) if (!b || p.rtt < b.rtt) b = p; if (b) off = b.off; }
@@ -857,7 +881,7 @@ function runGuest(code) {
     if (m.t === 'pong') { const t = performance.now(), rtt = t - m.a; pings.push({ rtt, off: m.b - (m.a + t) / 2 }); if (pings.length > 14) pings.shift(); better(); return; }
     if (m.t === 'welcome') { linked = true; retry = 0; why = ''; $('gNum').textContent = m.num; if (/^#[0-9a-f]{6}$/i.test(m.color)) document.documentElement.style.setProperty('--c', m.color); }
     if (m.t === 'cfg') { cfg = m; { const v = m.on ? clamp(+m.vol || 0, 0, 1) : 0; engine.level(v); video.level(v); video.trim = +m.trim || 0; } if (engine.trim !== m.trim) { engine.trim = +m.trim || 0; store(local, 'sw-trim', engine.trim); engine.tick(); } }
-    if (m.t === 'state') { if (m.yt && !/^[\w-]{11}$/.test(m.yt)) return; state = m; video.set(m); engine.state = m; engine.tick(); prepare(); }
+    if (m.t === 'state') { if (m.yt && !/^[\w-]{11}$/.test(m.yt)) return; state = m; video.set(m); engine.state = m; engine.tick(); back.set(!!m.playing && !m.yt, m.name); prepare(); }
     if (m.t === 'clicks') engine.clicks(+m.at);
     if (m.t === 'kick') return leave('The host removed this phone.');
     draw();
@@ -888,12 +912,14 @@ function runGuest(code) {
     draw();
   }
   function leave(why) {
-    if (gone) return; gone = why; engine.state = null; engine.tick(); video.set(null); setTimeout(() => peer?.destroy(), 300);
+    if (gone) return; gone = why; engine.state = null; engine.tick(); video.set(null); back.set(false); setTimeout(() => peer?.destroy(), 300);
     $('gLive').hidden = false; $('gLeave').textContent = 'Join again'; $('gLeave').onclick = () => { store(session, 'sw-key', ''); location.reload(); }; draw();
   }
   $('gForm').onsubmit = e => {
     e.preventDefault(); $('gName').blur(); store(local, 'sw-name', $('gName').value.trim());
-    engine = new Engine(() => off); pulse(engine, $('gConeBox')); keepAwake();
+    engine = new Engine(() => off);
+    back = new Background(engine, { play: () => { engine.ctx.resume(); back.set(true, state.name); }, pause: () => { engine.ctx.suspend(); back.set(false, state.name); } });
+    pulse(engine, $('gConeBox')); keepAwake();
     $('gForm').hidden = true; $('gLive').hidden = false; draw();
     peer = new Peer(PEER_OPTS);
     peer.on('open', () => { clearTimeout(slow); if (why === 'broker') why = ''; if (!linked) dial(); });
