@@ -401,7 +401,7 @@ function runHost() {
     bad: why => { const tr = cur; if (!tr || !tr.yt) return; if (why === 'load') { waiting = false; note = 'Couldn’t reach YouTube. Check your internet, then tap the song again.'; return draw(); }
       const i = queue.indexOf(tr), go = state.playing || waiting, nx = queue.slice(i + 1).find(t => !t.bad); tr.bad = true;
       if (go && nx) choose(nx); else { waiting = false; commit(false, 0); }
-      note = why === 'gone' ? '“' + tr.name + '” isn’t available on YouTube.' : 'YouTube wouldn’t play “' + tr.name + '” here. Tap it to try again, or paste another upload of the song.'; draw();
+      note = why === 'gone' ? '“' + tr.name + '” isn’t available on YouTube.' : 'YouTube wouldn’t play “' + tr.name + '” here. Tap it to try again, or paste another upload of the song.'; draw(); }
   });
   const now = () => performance.now();
   const speakers = new Map(), banned = new Set();
