@@ -540,6 +540,8 @@ function runHost() {
     $('ytUrl').value = ''; $('ytUrl').blur(); note = '';
     const tr = { id: rid(8), yt: id, name: 'YouTube video', dur: 0 }; queue.push(tr);
     if (!cur) choose(tr, false); else draw();
+    fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id))
+      .then(r => r.json()).then(j => { if (j.title) { tr.name = String(j.title).slice(0, 120); if (tr === cur) broadcast(); draw(); } }).catch(() => {});   // the title also arrives once the video loads
   };
   async function demoBlob() {
     const sr = 22050, beat = 60 / 112, bars = 24, len = bars * 4 * beat, c = new OfflineAudioContext(1, Math.ceil(sr * len), sr);
