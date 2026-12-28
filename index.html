@@ -28,6 +28,8 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--ink);backgr
 .view{min-height:100%;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .grow{flex:1}
+.vid{width:100%;min-height:210px;aspect-ratio:16/9;background:#000;border-radius:18px;overflow:hidden}
+.vid>*{display:block;width:100%;height:100%;border:0}
 .cone{display:block;width:100%;height:auto}
 .cone .mid{transform-origin:50px 50px;transform:scale(calc(1 + var(--lv)*.09))}
 .cone .cap{transform-origin:50px 50px;transform:scale(calc(1 + var(--lv)*.22))}
@@ -120,11 +122,13 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--ink);backgr
   <section id="wall" aria-label="Speakers">
     <div id="qrCell"><button id="qrTile" aria-label="Show a larger code"></button><p class="cap2">Scan to join<span id="codeSmall"></span></p></div>
   </section>
+  <div id="hVid" class="vid" style="max-width:640px;margin-top:24px" hidden><div></div></div>
   <section id="queueSec">
     <div class="row"><h2 class="grow">Songs</h2><button id="demo">Demo beat</button><button class="fill" id="add">Add songs</button></div>
     <input type="file" id="files" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" multiple hidden>
+    <form id="ytForm" class="row" style="flex-wrap:nowrap;margin-top:14px"><input type="text" id="ytUrl" class="grow" inputmode="url" autocomplete="off" aria-label="YouTube link" placeholder="Paste a YouTube link"><button style="min-height:52px">Add</button></form>
     <ul id="queue"></ul>
-    <p id="empty" style="margin-top:14px">Add audio files saved on this phone. They go straight to the other phones and are never uploaded to a server.</p>
+    <p id="empty" style="margin-top:14px">Paste a YouTube or YouTube Music link, or add audio files saved on this phone. Files go straight to the other phones and are never uploaded to a server.</p>
   </section>
   <div id="dock"><div>
     <div class="row" id="seekRow"><span id="pos">0:00</span><input type="range" id="seek" class="grow" min="0" max="1" step="0.1" value="0" disabled aria-label="Position in song"><span id="dur">0:00</span></div>
@@ -181,6 +185,7 @@ dialog small{font-size:14px;display:block;font-weight:400}
 <main class="view" id="guest" hidden>
   <div><h1 id="gState">Join the wall</h1><p id="gSub" style="margin-top:8px;font-size:17px" aria-live="polite"></p></div>
   <div id="gConeBox"><div class="big" id="gNum"></div></div>
+  <div id="gVid" class="vid" style="align-self:center;max-width:560px;margin:auto" hidden><div></div></div>
   <form id="gForm">
     <input type="text" id="gName" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name">
     <button class="fill wide" id="gGo">Use my phone as a speaker</button>
@@ -306,6 +311,73 @@ class Engine {
   }
   peak() { this.meter.getByteTimeDomainData(this.wave); let m = 0; for (const x of this.wave) m = Math.max(m, Math.abs(x - 128)); return m / 128; }
 }
+/* ---------- YouTube: every phone runs its own player and steers it to host time ---------- */
+class Video {
+  constructor(box, clock, on) { this.box = box; this.clock = clock; this.on = on; this.st = null; this.id = null; this.ready = null; this.trim = 0; this.vol = 1; this.p = null; this.live = false; this.errs = []; this.hold = 0; this.key = null; this.blocked = false; this.tries = 0; setInterval(() => this.tick(), 200); }
+  set(st) {
+    this.st = st && st.yt ? st : null; this.box.hidden = !this.st;
+    if (!this.st) { if (this.live) this.p.pauseVideo(); this.key = null; this.block(false); return; }
+    if (this.id !== st.yt) { this.id = st.yt; this.ready = null; this.key = null; this.load(); }
+    else if (this.ready === this.id) this.on.ready();
+    this.tick();
+  }
+  load() {
+    if (this.live) return this.p.cueVideoById(this.id);
+    if (this.p) return;
+    if (window.YT && YT.Player) return this.make();
+    window.onYouTubeIframeAPIReady = () => this.make();
+    if (!$('ytApi')) { const j = document.createElement('script'); j.id = 'ytApi'; j.src = 'https://www.youtube.com/iframe_api'; j.onerror = () => { j.remove(); this.id = null; this.on.bad('load'); }; document.head.append(j); }
+  }
+  make() {
+    if (this.p || !this.id) return;
+    this.p = new YT.Player(this.box.firstElementChild, { width: '100%', height: '100%', videoId: this.id, playerVars: { playsinline: 1, controls: 0, disablekb: 1, fs: 0, rel: 0, origin: location.origin }, events: {
+      onReady: () => { this.live = true; this.level(this.vol); const v = this.p.getVideoData && this.p.getVideoData().video_id; if (v && v !== this.id) this.p.cueVideoById(this.id); else this.done(); },
+      onStateChange: e => { if (e.data === 5) this.done(); if (e.data === 1) { this.block(false); this.tries = 0; this.meta(); } },
+      onAutoplayBlocked: () => this.block(true),
+      onError: e => this.on.bad(e.data === 101 || e.data === 150 ? 'embed' : e.data === 100 || e.data === 2 ? 'gone' : 'other')
+    } });
+  }
+  done() { this.ready = this.id; this.meta(); this.on.ready(); }
+  meta() { const d = this.p.getVideoData ? this.p.getVideoData() : null; if (this.on.meta) this.on.meta(this.id, d && d.title, this.p.getDuration()); }
+  block(b) { if (b !== this.blocked) { this.blocked = b; this.on.blocked(b); } }
+  level(v) { this.vol = v; if (!this.live) return; if (v > 0) { this.p.unMute(); this.p.setVolume(Math.round(v * 100)); } else this.p.mute(); }
+  tick() {
+    const st = this.st, off = this.clock();
+    if (!st || !this.live || this.ready !== this.id) return;
+    const s = this.p.getPlayerState(), now = performance.now();
+    if (!st.playing) { this.key = null; if (s === 1 || s === 3) this.p.pauseVideo(); return; }
+    if (off === null) return;
+    const want = (now + off - this.trim - st.startAt) / 1000, dur = this.p.getDuration() || 1e9;
+    if (want >= dur - .3) return;
+    if (this.key !== st.startAt) {                       // new song, seek or resume
+      if (want < -.3) return;                            // a phone needs about this long to begin
+      this.key = st.startAt; this.errs = []; this.hold = now + 1200; this.kick = now; this.tries = 0;
+      this.p.setPlaybackRate(1);
+      if (Math.abs(this.p.getCurrentTime() - want) > .5) this.p.seekTo(Math.max(0, want + .3), true);
+      this.p.playVideo(); return;
+    }
+    if (s !== 1) {
+      this.errs = [];
+      if (s !== 3 && now - this.kick > 2500) { this.kick = now; if (++this.tries > 1) this.block(true); this.p.playVideo(); }
+      return;
+    }
+    if (now < this.hold) return;
+    this.errs.push(want - this.p.getCurrentTime());
+    if (this.errs.length < 5) return;
+    const e = this.err = median(this.errs); this.errs = [];
+    if (Math.abs(e) > 1.5) { this.p.seekTo(want + .3, true); this.hold = now + 3000; }
+    else if (Math.abs(e) > .045) {                       // catch up or wait by changing speed for a moment
+      const has = this.p.getAvailablePlaybackRates(), rate = e > 0 ? (has.includes(1.25) ? 1.25 : 1.5) : (has.includes(.75) ? .75 : .5);
+      if (!has.includes(rate)) { this.hold = now + 3000; return; }
+      const ms = Math.abs(e / (rate - 1)) * 1000, key = this.key;
+      this.p.setPlaybackRate(rate); setTimeout(() => { if (this.key === key) this.p.setPlaybackRate(1); }, ms); this.hold = now + ms + 700;
+    } else this.hold = now + 1500;
+  }
+}
+function ytId(t) {
+  const m = String(t).match(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/|live\/))([\w-]{11})(?![\w-])/);
+  return m ? m[1] : null;
+}
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
 function pulse(engine, el) {
   let v = 0;
@@ -318,9 +390,16 @@ function runHost() {
   show('host'); keepAwake();
   const engine = new Engine(() => 0);
   pulse(engine, $('wall'));
+  const video = new Video($('hVid'), () => 0, {
+    ready: () => { draw(); settle(); },
+    blocked: b => { tap = b; draw(); },
+    meta: (id, title, dur) => { for (const t of queue) if (t.yt === id) { if (title) t.name = title.slice(0, 120); if (dur > 0) t.dur = dur; } broadcast(); draw(); },
+    bad: why => { const tr = cur; if (!tr || !tr.yt) return; if (why === 'load') { waiting = false; note = 'Couldn’t reach YouTube. Check your internet, then tap the song again.'; return draw(); }
+      drop(tr, why === 'embed' ? 'YouTube doesn’t let “' + tr.name + '” play in other apps. Try another upload of the song.' : why === 'gone' ? 'That video isn’t available.' : 'YouTube couldn’t play “' + tr.name + '”.'); }
+  });
   const now = () => performance.now();
   const speakers = new Map(), banned = new Set();
-  let queue = [], cur = null, state = { id: null, playing: false, startAt: 0 }, paused = 0, waiting = false, seeking = false, nextNum = 2, note = '';
+  let queue = [], cur = null, state = { id: null, playing: false, startAt: 0 }, paused = 0, waiting = false, seeking = false, nextNum = 2, note = '', tap = false;
   let code = store(session, 'sw-code') || rid(6);
   let online = false, peer = null;
 
@@ -381,7 +460,7 @@ function runHost() {
   const broadcast = () => { for (const s of speakers.values()) sendState(s); };
 
   /* song files go phone to phone, current song first */
-  const wanted = () => { const i = Math.max(0, queue.indexOf(cur)); return queue.slice(i, i + AHEAD); };
+  const wanted = () => { const i = Math.max(0, queue.indexOf(cur)); return queue.slice(i, i + AHEAD).filter(t => t.bytes); };
   async function pump(s) {
     if (s.busy || !s.file?.open) return;
     const conn = s.file, want = wanted(), ids = want.map(t => t.id);
@@ -403,27 +482,29 @@ function runHost() {
   const pumpAll = () => { for (const s of speakers.values()) pump(s); };
 
   /* playback */
-  const position = () => !cur ? 0 : state.playing ? clamp((now() - state.startAt) / 1000, 0, cur.dur) : paused;
+  const position = () => !cur ? 0 : state.playing ? clamp((now() - state.startAt) / 1000, 0, cur.dur || 1e9) : paused;
   function commit(playing, pos) {
     paused = pos;
-    state = { id: cur ? cur.id : null, playing, startAt: playing ? now() + LEAD - pos * 1000 : 0 };
-    engine.state = state; engine.tick(); broadcast(); draw();
+    state = { id: cur ? cur.id : null, yt: cur?.yt || null, playing, startAt: playing ? now() + LEAD - pos * 1000 : 0 };
+    engine.state = state; engine.tick(); video.set(state); broadcast(); draw();
   }
   const late = () => [...speakers.values()].filter(s => s.on && s.ctl?.open && s.ready !== cur?.id);
-  const hostReady = () => cur && engine.bufId === cur.id;
+  const hostReady = () => cur && (cur.yt ? video.ready === cur.yt : engine.bufId === cur.id);
+  function drop(tr, text) { const i = queue.indexOf(tr), go = state.playing || waiting; if (i < 0) return; queue.splice(i, 1); choose(queue[i] || null, go && !!queue[i]); note = text; draw(); }
   function settle() { if (waiting && hostReady() && !late().length) { waiting = false; commit(true, paused); } }
   async function choose(tr, autoplay = true) {
     cur = tr; waiting = false; note = '';
     if (!tr) { engine.pendingId = null; return commit(false, 0); }
     waiting = autoplay; commit(false, 0); pumpAll();
-    if (engine.bufId !== tr.id) {
+    if (tr.yt) engine.pendingId = null;
+    else if (engine.bufId !== tr.id) {
       try { await engine.decode(tr.id, tr.bytes.slice(0)); }
-      catch { if (cur === tr) { const i = queue.indexOf(tr); queue.splice(i, 1); choose(queue[i] || null, autoplay && !!queue[i]); note = 'Couldn’t read “' + tr.name + '”, so it was skipped.'; draw(); } return; }
+      catch { if (cur === tr) drop(tr, 'Couldn’t read “' + tr.name + '”, so it was skipped.'); return; }
     }
     draw(); settle();
   }
   const step = d => { const i = queue.indexOf(cur); if (d < 0 && position() > 4) return seekTo(0); const t = queue[i + d]; if (t) choose(t); else if (d > 0) { waiting = false; commit(false, 0); } };
-  function seekTo(p) { if (cur) commit(state.playing, clamp(p, 0, cur.dur)); }
+  function seekTo(p) { if (cur) commit(state.playing, clamp(p, 0, cur.dur || 1e9)); }
   function toggle() {
     engine.ctx.resume();
     if (!cur) return queue[0] && choose(queue[0]);
@@ -432,7 +513,7 @@ function runHost() {
     waiting = true; broadcast(); draw(); settle();
   }
   setInterval(() => {
-    if (state.playing && cur && now() - state.startAt > cur.dur * 1000 + 150) step(1);
+    if (state.playing && cur && cur.dur && now() - state.startAt > cur.dur * 1000 + 150) step(1);
     for (const s of speakers.values()) { const away = !s.ctl?.open || now() - s.seen > 9000; if (away !== s.away) { s.away = away; draw(); } }
     const p = position();
     if (!seeking) $('seek').value = p;
@@ -453,6 +534,13 @@ function runHost() {
     queue.push(tr); note = '';
     if (!cur) choose(tr, false); else { pumpAll(); draw(); }
   }
+  $('ytForm').onsubmit = e => {
+    e.preventDefault(); const t = $('ytUrl').value.trim(), id = ytId(t);
+    if (!id) { note = /spotify|music\.apple/i.test(t) ? 'Spotify and Apple Music links can’t play here. Paste the YouTube link for the same song.' : 'That isn’t a YouTube video link. In YouTube, tap Share, then Copy link.'; return draw(); }
+    $('ytUrl').value = ''; $('ytUrl').blur(); note = '';
+    const tr = { id: rid(8), yt: id, name: 'YouTube video', dur: 0 }; queue.push(tr);
+    if (!cur) choose(tr, false); else draw();
+  };
   async function demoBlob() {
     const sr = 22050, beat = 60 / 112, bars = 24, len = bars * 4 * beat, c = new OfflineAudioContext(1, Math.ceil(sr * len), sr);
     const hit = (t, f0, f1, d, v, type = 'sine') => { const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + d); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + d); };
@@ -477,7 +565,7 @@ function runHost() {
   const all = () => [me, ...[...speakers.values()].sort((a, b) => a.num - b.num)];
   const tiles = new Map();
   let adj = null;
-  function apply(s) { if (s.me) { engine.level(s.on ? s.vol / 100 : 0); if (engine.trim !== s.trim) { engine.trim = s.trim; engine.tick(); } } else sendCfg(s); }
+  function apply(s) { if (s.me) { engine.level(s.on ? s.vol / 100 : 0); video.level(s.on ? s.vol / 100 : 0); video.trim = s.trim; if (engine.trim !== s.trim) { engine.trim = s.trim; engine.tick(); } } else sendCfg(s); }
   function status(s) {
     if (!s.me && (!s.ctl?.open || s.away)) return 'Lost, reconnecting';
     if (!s.on) return 'Off';
@@ -517,18 +605,18 @@ function runHost() {
     $('queue').replaceChildren(...queue.map(tr => {
       const li = document.createElement('li'); if (tr === cur) li.className = 'now';
       const b = document.createElement('button'); b.className = 'pick'; b.onclick = () => { engine.ctx.resume(); choose(tr); };
-      const n = document.createElement('span'), d = document.createElement('span'); n.textContent = tr.name; d.textContent = mmss(tr.dur); b.append(n, d);
+      const n = document.createElement('span'), d = document.createElement('span'); n.textContent = tr.name; d.textContent = tr.dur ? mmss(tr.dur) : ''; b.append(n, d);
       const x = document.createElement('button'); x.className = 'rm'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + tr.name);
       x.onclick = () => { const i = queue.indexOf(tr), was = state.playing || waiting; queue.splice(i, 1); if (tr === cur) choose(queue[i] || queue[i - 1] || null, was && !!queue[i]); else { pumpAll(); draw(); } };
       li.append(b, x); return li;
     }));
     const n = late().length, ic = state.playing ? PAUSE : PLAY;
     if (icon !== ic) { $('play').innerHTML = icon = ic; $('play').setAttribute('aria-label', state.playing ? 'Pause' : 'Play'); }
-    $('play').disabled = !queue.length; $('seek').disabled = !cur;
+    $('play').disabled = !queue.length; $('seek').disabled = !cur?.dur;
     const i = queue.indexOf(cur); $('next').disabled = !queue[i + 1]; $('prev').disabled = !cur;
-    $('seek').max = cur ? cur.dur : 1; $('dur').textContent = mmss(cur?.dur);
+    $('seek').max = cur?.dur || 1; $('dur').textContent = mmss(cur?.dur);
     $('title').textContent = cur ? cur.name : 'No song yet';
-    $('msg').textContent = note || (!cur ? 'Add a song to begin' : waiting ? (n ? 'Waiting for ' + n + (n === 1 ? ' phone' : ' phones') + '. Tap play to start now' : 'Getting ready') : state.playing ? 'Playing on ' + on + (on === 1 ? ' speaker' : ' speakers') : 'Ready to play');
+    $('msg').textContent = note || (tap ? 'Tap the video once to start it on this phone' : !cur ? 'Add a song to begin' : waiting ? (n ? 'Waiting for ' + n + (n === 1 ? ' phone' : ' phones') + '. Tap play to start now' : 'Getting ready') : state.playing ? 'Playing on ' + on + (on === 1 ? ' speaker' : ' speakers') : 'Ready to play');
   }
   function openAdj(s) {
     adj = s; $('adjName').textContent = s.name; $('kick').hidden = !!s.me; $('vol').value = s.vol; $('trim').value = s.trim; labels(); $('adjD').showModal();
@@ -561,8 +649,13 @@ function runGuest(code) {
   const box = $('guest'); $('gConeBox').prepend(cone());
   $('gSub').textContent = 'Room ' + code; $('gName').value = store(local, 'sw-name') || '';
   let key = store(session, 'sw-key'); if (!key) store(session, 'sw-key', key = rid(16));
-  let engine = null, peer = null, ctl = null, file = null, gone = false, linked = false, seen = 0, state = {}, cfg = { on: true, vol: 1, trim: 0 }, pings = [], off = null, decoding = null, retry = 0, failed = null, why = '';
+  let engine = null, peer = null, ctl = null, file = null, gone = false, linked = false, seen = 0, state = {}, cfg = { on: true, vol: 1, trim: 0 }, pings = [], off = null, decoding = null, retry = 0, failed = null, why = '', tap = false;
   const songs = new Map(); let inc = null;
+  const video = new Video($('gVid'), () => off, {
+    ready: () => { if (state.yt) say({ t: 'ready', id: state.id }); },
+    blocked: b => { tap = b; draw(); },
+    bad: () => { if (state.yt) { failed = state.id; say({ t: 'bad', id: state.id }); draw(); } }
+  });
   const say = m => { if (ctl?.open) try { ctl.send(m); } catch {} };
 
   const WHY = {
@@ -571,15 +664,16 @@ function runGuest(code) {
     direct: 'Found the room, but this phone can’t reach the host’s phone. Join the same Wi-Fi as the host, or the host’s hotspot, and turn off any VPN. Trying again.'
   };
   function draw() {
+    $('gConeBox').hidden = !$('gVid').hidden;
     box.classList.toggle('off', gone || !linked || !cfg.on);
-    $('gState').textContent = gone ? 'You’ve left' : !linked ? 'Connecting' : !cfg.on ? 'Off for now' : failed === state.id && state.id ? 'Can’t play this one' : state.playing ? 'You’re playing' : 'You’re a speaker';
-    $('gSub').textContent = gone || (!linked ? WHY[why] || 'Looking for room ' + code : !cfg.on ? 'The host switched this phone off.' : state.waiting ? 'Getting the song ready' : state.playing ? '' : 'Waiting for the host to press play.');
+    $('gState').textContent = gone ? 'You’ve left' : !linked ? 'Connecting' : !cfg.on ? 'Off for now' : failed === state.id && state.id ? 'Can’t play this one' : tap ? 'Tap the video' : state.playing ? 'You’re playing' : 'You’re a speaker';
+    $('gSub').textContent = gone || (!linked ? WHY[why] || 'Looking for room ' + code : !cfg.on ? 'The host switched this phone off.' : tap ? 'Your phone needs one tap on the video before it can play sound.' : state.waiting ? 'Getting the song ready' : state.playing ? '' : 'Waiting for the host to press play.');
     $('gSong').textContent = linked && !gone && state.name || '';
   }
   function better() { let b = null; for (const p of pings) if (!b || p.rtt < b.rtt) b = p; if (b) off = b.off; }
   async function prepare() {
     const id = state.id;
-    if (!id || decoding === id) return;
+    if (!id || state.yt || decoding === id) return;
     if (engine.bufId === id) return say({ t: 'ready', id });
     const bytes = songs.get(id); if (!bytes) return;
     decoding = id;
@@ -592,8 +686,8 @@ function runGuest(code) {
     seen = performance.now();
     if (m.t === 'pong') { const t = performance.now(), rtt = t - m.a; pings.push({ rtt, off: m.b - (m.a + t) / 2 }); if (pings.length > 14) pings.shift(); better(); return; }
     if (m.t === 'welcome') { linked = true; retry = 0; why = ''; $('gNum').textContent = m.num; if (/^#[0-9a-f]{6}$/i.test(m.color)) document.documentElement.style.setProperty('--c', m.color); }
-    if (m.t === 'cfg') { cfg = m; engine.level(m.on ? clamp(+m.vol || 0, 0, 1) : 0); if (engine.trim !== m.trim) { engine.trim = +m.trim || 0; store(local, 'sw-trim', engine.trim); engine.tick(); } }
-    if (m.t === 'state') { state = m; engine.state = m; engine.tick(); prepare(); }
+    if (m.t === 'cfg') { cfg = m; { const v = m.on ? clamp(+m.vol || 0, 0, 1) : 0; engine.level(v); video.level(v); video.trim = +m.trim || 0; } if (engine.trim !== m.trim) { engine.trim = +m.trim || 0; store(local, 'sw-trim', engine.trim); engine.tick(); } }
+    if (m.t === 'state') { if (m.yt && !/^[\w-]{11}$/.test(m.yt)) return; state = m; video.set(m); engine.state = m; engine.tick(); prepare(); }
     if (m.t === 'clicks') engine.clicks(+m.at);
     if (m.t === 'kick') return leave('The host removed this phone.');
     draw();
@@ -624,7 +718,7 @@ function runGuest(code) {
     draw();
   }
   function leave(why) {
-    if (gone) return; gone = why; engine.state = null; engine.tick(); setTimeout(() => peer?.destroy(), 300);
+    if (gone) return; gone = why; engine.state = null; engine.tick(); video.set(null); setTimeout(() => peer?.destroy(), 300);
     $('gLive').hidden = false; $('gLeave').textContent = 'Join again'; $('gLeave').onclick = () => { store(session, 'sw-key', ''); location.reload(); }; draw();
   }
   $('gForm').onsubmit = e => {
