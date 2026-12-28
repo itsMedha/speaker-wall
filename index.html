@@ -322,7 +322,7 @@ class Video {
     this.tick();
   }
   load() {
-    if (this.live) return this.p.cueVideoById(this.id);
+    this.cued = performance.now(); if (this.live) return this.p.cueVideoById(this.id);
     if (this.p) return;
     if (window.YT && YT.Player) return this.make();
     window.onYouTubeIframeAPIReady = () => this.make();
@@ -334,7 +334,11 @@ class Video {
       onReady: () => { this.live = true; this.level(this.vol); const v = this.p.getVideoData && this.p.getVideoData().video_id; if (v && v !== this.id) this.p.cueVideoById(this.id); else this.done(); },
       onStateChange: e => { if (e.data === 5) this.done(); if (e.data === 1) { this.block(false); this.tries = 0; this.meta(); } },
       onAutoplayBlocked: () => this.block(true),
-      onError: e => this.on.bad(e.data === 101 || e.data === 150 ? 'embed' : e.data === 100 || e.data === 2 ? 'gone' : 'other')
+      onError: e => {
+        const id = this.id, why = e.data === 100 || e.data === 2 ? 'gone' : 'refused', fail = () => { if (this.id === id) { this.id = this.ready = null; this.on.bad(why); } };
+        if (this.ready !== id && performance.now() - this.cued < 800) setTimeout(() => { if (this.ready !== id) fail(); }, 2500);   // may be the previous video's error arriving late
+        else fail();
+      }
     } });
   }
   done() { this.ready = this.id; this.meta(); this.on.ready(); }
@@ -395,7 +399,9 @@ function runHost() {
     blocked: b => { tap = b; draw(); },
     meta: (id, title, dur) => { for (const t of queue) if (t.yt === id) { if (title) t.name = title.slice(0, 120); if (dur > 0) t.dur = dur; } broadcast(); draw(); },
     bad: why => { const tr = cur; if (!tr || !tr.yt) return; if (why === 'load') { waiting = false; note = 'Couldn’t reach YouTube. Check your internet, then tap the song again.'; return draw(); }
-      drop(tr, why === 'embed' ? 'YouTube doesn’t let “' + tr.name + '” play in other apps. Try another upload of the song.' : why === 'gone' ? 'That video isn’t available.' : 'YouTube couldn’t play “' + tr.name + '”.'); }
+      const i = queue.indexOf(tr), go = state.playing || waiting, nx = queue.slice(i + 1).find(t => !t.bad); tr.bad = true;
+      if (go && nx) choose(nx); else { waiting = false; commit(false, 0); }
+      note = why === 'gone' ? '“' + tr.name + '” isn’t available on YouTube.' : 'YouTube wouldn’t play “' + tr.name + '” here. Tap it to try again, or paste another upload of the song.'; draw();
   });
   const now = () => performance.now();
   const speakers = new Map(), banned = new Set();
@@ -449,7 +455,7 @@ function runHost() {
     s.seen = now();
     if (m.t === 'ping') return conn.send({ t: 'pong', a: m.a, b: now() });
     if (m.t === 'got') { s.prog = clamp(+m.p || 0, 0, 1); s.progId = m.id; }
-    if (m.t === 'ready') s.ready = m.id;
+    if (m.t === 'ready') { s.ready = m.id; s.bad = null; }
     if (m.t === 'bad') { s.ready = m.id; s.bad = m.id; }
     if (m.t === 'bye') { speakers.delete(s.key); s.ctl?.close(); s.file?.close(); }
     draw(); settle();
@@ -493,7 +499,7 @@ function runHost() {
   function drop(tr, text) { const i = queue.indexOf(tr), go = state.playing || waiting; if (i < 0) return; queue.splice(i, 1); choose(queue[i] || null, go && !!queue[i]); note = text; draw(); }
   function settle() { if (waiting && hostReady() && !late().length) { waiting = false; commit(true, paused); } }
   async function choose(tr, autoplay = true) {
-    cur = tr; waiting = false; note = '';
+    cur = tr; waiting = false; note = ''; if (tr) tr.bad = false;
     if (!tr) { engine.pendingId = null; return commit(false, 0); }
     waiting = autoplay; commit(false, 0); pumpAll();
     if (tr.yt) engine.pendingId = null;
@@ -508,6 +514,7 @@ function runHost() {
   function toggle() {
     engine.ctx.resume();
     if (!cur) return queue[0] && choose(queue[0]);
+    if (cur.bad) return choose(cur);
     if (state.playing) return commit(false, position());
     if (waiting) { waiting = false; return hostReady() ? commit(true, paused) : draw(); }   // second tap: start without the slow phones
     waiting = true; broadcast(); draw(); settle();
@@ -572,7 +579,7 @@ function runHost() {
     if (!s.me && (!s.ctl?.open || s.away)) return 'Lost, reconnecting';
     if (!s.on) return 'Off';
     if (!cur) return 'Ready';
-    if (s.bad === cur.id) return 'Can’t play this file';
+    if (s.me ? cur.bad : s.bad === cur.id) return 'Can’t play this one';
     if (s.me ? !hostReady() : s.ready !== cur.id) return !s.me && s.progId === cur.id && s.prog < 1 ? 'Getting song ' + Math.round(s.prog * 100) + '%' : 'Loading';
     return state.playing ? 'Playing' : 'Ready';
   }
@@ -607,7 +614,7 @@ function runHost() {
     $('queue').replaceChildren(...queue.map(tr => {
       const li = document.createElement('li'); if (tr === cur) li.className = 'now';
       const b = document.createElement('button'); b.className = 'pick'; b.onclick = () => { engine.ctx.resume(); choose(tr); };
-      const n = document.createElement('span'), d = document.createElement('span'); n.textContent = tr.name; d.textContent = tr.dur ? mmss(tr.dur) : ''; b.append(n, d);
+      const n = document.createElement('span'), d = document.createElement('span'); n.textContent = tr.name; d.textContent = tr.bad ? 'Can’t play' : tr.dur ? mmss(tr.dur) : ''; d.style.flex = 'none'; b.append(n, d);
       const x = document.createElement('button'); x.className = 'rm'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + tr.name);
       x.onclick = () => { const i = queue.indexOf(tr), was = state.playing || waiting; queue.splice(i, 1); if (tr === cur) choose(queue[i] || queue[i - 1] || null, was && !!queue[i]); else { pumpAll(); draw(); } };
       li.append(b, x); return li;
@@ -654,7 +661,7 @@ function runGuest(code) {
   let engine = null, peer = null, ctl = null, file = null, gone = false, linked = false, seen = 0, state = {}, cfg = { on: true, vol: 1, trim: 0 }, pings = [], off = null, decoding = null, retry = 0, failed = null, why = '', tap = false;
   const songs = new Map(); let inc = null;
   const video = new Video($('gVid'), () => off, {
-    ready: () => { if (state.yt) say({ t: 'ready', id: state.id }); },
+    ready: () => { if (state.yt) { if (failed === state.id) failed = null; say({ t: 'ready', id: state.id }); draw(); } },
     blocked: b => { tap = b; draw(); },
     bad: () => { if (state.yt) { failed = state.id; say({ t: 'bad', id: state.id }); draw(); } }
   });
