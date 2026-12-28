@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Speaker Wall</title>
+<meta name="description" content="Turn every phone in the room into one speaker. One host plays, everyone else scans and joins.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffc62b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d1712'/%3E%3Ccircle cx='16' cy='16' r='11' fill='%23ffc62b'/%3E%3Ccircle cx='16' cy='16' r='4.5' fill='%231d1712'/%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Unbounded:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--sun:#ffc62b;--ink:#1d1712;--paper:#fff8e7;--red:#d9341c;--c:#ff6a3d;--lv:0}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--sun);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+h1,h2,.big{font-family:Unbounded,Figtree,sans-serif;font-weight:800;line-height:1.08;margin:0;letter-spacing:-.02em}
+h2{font-size:20px}
+p{margin:0}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 18px;border:2px solid var(--ink);border-radius:999px;background:transparent;font-weight:700;cursor:pointer}
+button.fill{background:var(--ink);color:var(--paper)}
+button.wide{width:100%;min-height:56px;font-size:18px}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+input[type=text]{width:100%;height:52px;padding:0 16px;border:2px solid var(--ink);border-radius:14px;background:#fff;font-size:18px}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--ink);background:transparent}
+.view{min-height:100%;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.grow{flex:1}
+.cone{display:block;width:100%;height:auto}
+.cone .mid{transform-origin:50px 50px;transform:scale(calc(1 + var(--lv)*.09))}
+.cone .cap{transform-origin:50px 50px;transform:scale(calc(1 + var(--lv)*.22))}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.cone .mid,.cone .cap{transform:none}}
+</style>
+</head>
+<body>
+
+<!-- Shared speaker drawing -->
+<template id="coneT">
+  <svg class="cone" viewBox="0 0 100 100" aria-hidden="true">
+    <rect x="1" y="1" width="98" height="98" rx="20" fill="#1d1712"/>
+    <g fill="#5c5045"><circle cx="12" cy="12" r="2.6"/><circle cx="88" cy="12" r="2.6"/><circle cx="12" cy="88" r="2.6"/><circle cx="88" cy="88" r="2.6"/></g>
+    <circle cx="50" cy="50" r="42" fill="#3a3028"/>
+    <circle cx="50" cy="50" r="38.5" fill="#15100c"/>
+    <g class="mid">
+      <circle cx="50" cy="50" r="34" fill="var(--c)"/>
+      <circle cx="50" cy="50" r="26" fill="none" stroke="#1d1712" stroke-opacity=".28" stroke-width="2"/>
+      <path d="M20 34A34 34 0 0 1 66 20A40 40 0 0 0 20 34Z" fill="#fff" fill-opacity=".35"/>
+    </g>
+    <g class="cap"><circle cx="50" cy="50" r="15" fill="#1d1712"/></g>
+  </svg>
+</template>
+
+<!-- Start -->
+<style>
+#home{display:grid;align-content:center;gap:28px;max-width:560px;margin:auto}
+#home h1{font-size:clamp(38px,11vw,60px)}
+#stack{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#joinForm{display:grid;gap:10px;border-top:2px solid var(--ink);padding-top:22px}
+#code{text-transform:uppercase;letter-spacing:.12em}
+#code::placeholder{letter-spacing:0;text-transform:none}
+</style>
+<main class="view" id="home" hidden>
+  <div id="stack"></div>
+  <div>
+    <h1>Every phone, one speaker</h1>
+    <p style="margin-top:12px;font-size:18px">One person hosts and plays the music. Everyone else scans a code, and their phone joins in.</p>
+  </div>
+  <button class="fill wide" id="hostBtn">Host the music</button>
+  <form id="joinForm">
+    <label for="code"><b>Got a room code?</b></label>
+    <div class="row" style="flex-wrap:nowrap"><input type="text" id="code" class="grow" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="6 letters"><button style="min-height:52px">Join</button></div>
+  </form>
+</main>
+
+<!-- Host -->
+<style>
+#host{max-width:1080px;margin:auto;padding-bottom:190px}
+#host header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+#host h1{font-size:clamp(22px,6vw,32px)}
+#warn{background:var(--ink);color:var(--paper);border-radius:16px;padding:14px 16px;margin-bottom:16px}
+#wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:18px 12px}
+.tile .sw{display:block;width:100%;padding:0;border:0;border-radius:20%;background:none;position:relative;transition:transform .12s}
+.tile .sw:active{transform:scale(.96)}
+.tile .num{position:absolute;inset:0;display:grid;place-items:center;color:var(--paper);font:800 20px Unbounded,sans-serif}
+.tile.off .cone{filter:grayscale(1);opacity:.42}
+.tile.off .num{color:var(--ink)}
+.tile .nm{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .st{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .meta{display:flex;align-items:center;gap:6px;margin-top:6px}
+.tile .adj{padding:0;width:44px;flex:none;border:0;display:grid;place-items:center}
+#qrTile{border:0;border-radius:18px;padding:10px;background:#fff;width:100%;display:block;height:auto}
+#qrTile svg,#qrBig svg{display:block;width:100%;height:auto}
+.cap2{margin-top:6px;font-weight:700}
+.cap2 span{display:block;font-weight:400;font-size:14px}
+#queueSec{margin-top:34px}
+#queue{list-style:none;margin:12px 0 0;padding:0}
+#queue li{display:flex;align-items:center;border-top:2px solid var(--ink)}
+#queue li:last-child{border-bottom:2px solid var(--ink)}
+#queue .pick{flex:1;border:0;border-radius:0;text-align:left;padding:12px 0;font-weight:600;display:flex;gap:12px;justify-content:space-between}
+#queue .pick span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#queue .now .pick{font-weight:700;background:var(--ink);color:var(--paper);padding-inline:12px;border-radius:10px;margin-block:4px}
+#queue .rm{border:0;width:44px;padding:0;font-size:22px;font-weight:400}
+#dock{position:fixed;left:0;right:0;bottom:0;background:var(--ink);color:var(--paper);padding:12px max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));z-index:5}
+#dock>div{max-width:1048px;margin:auto}
+#dock input{accent-color:var(--sun)}
+#dock :focus-visible{outline-color:var(--sun)}
+#dock button{border:0;padding:0;width:48px;height:48px;display:grid;place-items:center;flex:none}
+#dock #play{width:60px;height:60px;background:var(--sun);color:var(--ink)}
+#title{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#msg{font-size:14px;color:#e6d9c4}
+#seekRow{font-size:14px;font-variant-numeric:tabular-nums;flex-wrap:nowrap}
+#ctl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:center}
+</style>
+<main class="view" id="host" hidden>
+  <header><h1>Speaker Wall</h1><button id="invite">Invite</button></header>
+  <p id="warn" hidden></p>
+  <div class="row" style="margin-bottom:16px"><b class="grow" id="count"></b><button id="allOn">All on</button><button id="allOff">All off</button></div>
+  <section id="wall" aria-label="Speakers">
+    <div id="qrCell"><button id="qrTile" aria-label="Show a larger code"></button><p class="cap2">Scan to join<span id="codeSmall"></span></p></div>
+  </section>
+  <section id="queueSec">
+    <div class="row"><h2 class="grow">Songs</h2><button id="demo">Demo beat</button><button class="fill" id="add">Add songs</button></div>
+    <input type="file" id="files" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" multiple hidden>
+    <ul id="queue"></ul>
+    <p id="empty" style="margin-top:14px">Add audio files saved on this phone. They go straight to the other phones and are never uploaded to a server.</p>
+  </section>
+  <div id="dock"><div>
+    <div class="row" id="seekRow"><span id="pos">0:00</span><input type="range" id="seek" class="grow" min="0" max="1" step="0.1" value="0" disabled aria-label="Position in song"><span id="dur">0:00</span></div>
+    <div id="ctl">
+      <div class="row" style="gap:4px;flex-wrap:nowrap">
+        <button id="prev" aria-label="Previous song"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M5 4h3v16H5zM20 4v16L9 12z"/></svg></button>
+        <button id="play" aria-label="Play" disabled></button>
+        <button id="next" aria-label="Next song"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16 4h3v16h-3zM4 4l11 8L4 20z"/></svg></button>
+      </div>
+      <div aria-live="polite"><div id="title">No song yet</div><div id="msg">Add a song to begin</div></div>
+    </div>
+  </div></div>
+</main>
+
+<!-- Dialogs -->
+<style>
+dialog{border:0;border-radius:24px;padding:22px;width:min(420px,calc(100vw - 24px));background:var(--paper);color:var(--ink)}
+dialog::backdrop{background:#1d1712b3}
+dialog label{display:block;font-weight:700;margin-top:16px}
+dialog small{font-size:14px;display:block;font-weight:400}
+.lab{display:flex;justify-content:space-between}
+.step{display:flex;align-items:center;gap:8px}
+.step button{width:52px;padding:0;flex:none;font-size:20px}
+#codeBig{font-size:34px;letter-spacing:.08em;text-align:center;margin:14px 0 4px}
+#link{overflow-wrap:anywhere;font-size:14px;text-align:center;margin-bottom:16px;user-select:all}
+</style>
+<dialog id="inviteD" aria-label="Invite phones">
+  <div id="qrBig"></div>
+  <div class="big" id="codeBig"></div><p id="link"></p>
+  <div class="row"><button class="grow" id="copy">Copy link</button><button class="fill grow" data-close>Done</button></div>
+</dialog>
+<dialog id="adjD" aria-labelledby="adjName">
+  <h2 id="adjName"></h2>
+  <label for="vol" class="lab">Volume <span id="volV"></span></label>
+  <input type="range" id="vol" min="0" max="100" step="1">
+  <label for="trim" class="lab">Timing <span id="trimV"></span></label>
+  <small>Hear an echo from this phone? Play the clicks, then move this until they land together.</small>
+  <div class="step"><button id="tm" aria-label="5 milliseconds earlier">−</button><input type="range" id="trim" min="-400" max="400" step="5"><button id="tp" aria-label="5 milliseconds later">+</button></div>
+  <button id="clicks" style="width:100%;margin-top:8px">Play test clicks</button>
+  <div class="row" style="margin-top:20px"><button class="grow" id="kick" style="border-color:var(--red);color:var(--red)">Remove</button><button class="fill grow" data-close>Done</button></div>
+</dialog>
+
+<!-- Guest -->
+<style>
+#guest{background:var(--c);display:grid;grid-template-rows:auto 1fr auto;gap:18px;text-align:center;transition:background .3s}
+#guest.off{background:#cfc6b6}
+#guest.off .cone{filter:grayscale(1);opacity:.5}
+#gConeBox{align-self:center;justify-self:center;width:min(78vw,46vh,420px);position:relative}
+#gNum{position:absolute;inset:0;display:grid;place-items:center;color:var(--paper);font-size:clamp(28px,9vw,44px)}
+#gState{font-size:clamp(28px,8.5vw,44px)}
+#gForm,#gLive{max-width:460px;width:100%;margin:auto;display:grid;gap:12px}
+#gSong{font-weight:700;font-size:18px;overflow-wrap:anywhere}
+</style>
+<main class="view" id="guest" hidden>
+  <div><h1 id="gState">Join the wall</h1><p id="gSub" style="margin-top:8px;font-size:17px" aria-live="polite"></p></div>
+  <div id="gConeBox"><div class="big" id="gNum"></div></div>
+  <form id="gForm">
+    <input type="text" id="gName" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name">
+    <button class="fill wide" id="gGo">Use my phone as a speaker</button>
+  </form>
+  <div id="gLive" hidden>
+    <p id="gSong"></p>
+    <p style="font-size:15px">Turn your media volume up and keep this page open. If the phone locks, the music can stop.</p>
+    <button id="gLeave">Leave</button>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js" integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA" crossorigin="anonymous"></script>
+<script>
+{
+'use strict';
+const $ = id => document.getElementById(id);
+const COLORS = ['#ff6a3d','#4fb7e8','#f58bb4','#6fc276','#b79cf2','#fff1c9','#e8483b','#35c1b0'];
+const PREFIX = 'speakerwall-v1-';
+// Set window.PEER_OPTS before this script to use your own PeerJS broker instead of the free public one.
+const PEER_OPTS = window.PEER_OPTS || {};
+const LEAD = 700;          // ms between pressing play and sound, so every phone hears about it first
+const AHEAD = 3;           // songs kept ready on each phone: the current one and the next two
+const CHUNK = 48 * 1024;
+const MAX_MIN = 20;        // longer files use too much memory once decoded on a phone
+
+const cone = () => $('coneT').content.cloneNode(true);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mmss = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const rid = n => { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ', r = crypto.getRandomValues(new Uint8Array(n)); return [...r].map(x => a[x % a.length]).join(''); };
+const store = (area, k, v) => { try { if (v === undefined) return area().getItem(k); area().setItem(k, v); } catch { return null; } };
+const session = () => sessionStorage, local = () => localStorage;
+const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+const show = id => { for (const v of ['home', 'host', 'guest']) $(v).hidden = v !== id; };
+
+let wakeLock = null;
+async function keepAwake() {
+  try { if (!wakeLock || wakeLock.released) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+}
+
+/* ---------- Audio engine: the host and every guest run the same one ----------
+   State says "position 0 of this song happens at host time startAt". Each phone
+   converts host time to its own audio clock and keeps nudging itself to match. */
+class Engine {
+  constructor(offset) {
+    this.offset = offset;                 // () => hostTime - myTime, in ms
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    this.ctx = new AC({ latencyHint: 'interactive' });
+    this.out = this.ctx.createGain();
+    this.out.connect(this.ctx.destination);
+    this.meter = this.ctx.createAnalyser(); this.meter.fftSize = 512;
+    this.meter.connect(this.out);
+    this.wave = new Uint8Array(512);
+    this.k = []; this.trim = 0; this.state = null; this.buf = null; this.bufId = null; this.src = null; this.err = 0;
+    this.ctx.resume();
+    setInterval(() => this.tick(), 250);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { this.ctx.resume(); keepAwake(); } });
+  }
+  sample() {
+    if (this.ctx.state !== 'running') return;
+    let c = 0, p = 0;
+    const o = this.ctx.getOutputTimestamp && this.ctx.getOutputTimestamp();
+    if (o && o.contextTime > 0 && o.performanceTime > 0) { c = o.contextTime; p = o.performanceTime; }
+    else { p = performance.now(); c = this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0); }
+    const v = c - p / 1000;
+    if (this.k.length && Math.abs(v - median(this.k)) > .1) this.k.length = 0;   // the clock paused; start again
+    this.k.push(v); if (this.k.length > 25) this.k.shift();
+  }
+  hostAt(c) { return (c - median(this.k)) * 1000 + this.offset(); }
+  ctxAt(host) { return (host - this.offset()) / 1000 + median(this.k); }
+  want(c) { return (this.hostAt(c) - this.trim - this.state.startAt) / 1000; }
+  async decode(id, bytes) {
+    this.pendingId = id;
+    const b = await this.ctx.decodeAudioData(bytes);
+    if (this.pendingId !== id) return null;
+    this.buf = b; this.bufId = id; this.tick();
+    return b;
+  }
+  level(v) { this.out.gain.setTargetAtTime(v * v, this.ctx.currentTime, .03); }
+  stop() {
+    const s = this.src; if (!s) return; this.src = null;
+    const t = this.ctx.currentTime;
+    s.g.gain.cancelScheduledValues(t); s.g.gain.setValueAtTime(s.g.gain.value, t); s.g.gain.linearRampToValueAtTime(0, t + .015);
+    try { s.n.stop(t + .02); } catch {}
+  }
+  start(c, pos) {
+    this.stop();
+    const n = this.ctx.createBufferSource(), g = this.ctx.createGain(), id = this.bufId;
+    n.buffer = this.buf; n.connect(g); g.connect(this.meter);
+    const at = pos < 0 ? c - pos : c, from = Math.max(0, pos);
+    if (from >= this.buf.duration) return;
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(1, at + .012);
+    n.start(at, from);
+    const s = this.src = { n, g, id, t: at, pos: from, rate: 1, key: this.state.startAt, trim: this.trim };
+    n.onended = () => { if (this.src === s) this.src = null; };
+  }
+  tick() {
+    this.sample();
+    const st = this.state;
+    if (!st || !st.playing || this.bufId !== st.id || !this.buf || !this.k.length || this.offset() === null) { this.stop(); return; }
+    if (this.ctx.state !== 'running') return;
+    const c = this.ctx.currentTime + .06, want = this.want(c), s = this.src;
+    if (!s || s.id !== st.id || s.key !== st.startAt || s.trim !== this.trim) { if (want < this.buf.duration) this.start(c, want); else this.stop(); return; }
+    if (c <= s.t) return;
+    const have = s.pos + (c - s.t) * s.rate;
+    this.err = want - have;
+    if (Math.abs(this.err) > .03) this.start(c, want);
+    else {
+      const rate = Math.abs(this.err) < .004 ? 1 : 1 + clamp(this.err / 2, -.004, .004);   // too small to hear as pitch
+      if (rate !== s.rate) { s.n.playbackRate.setValueAtTime(rate, c); s.pos = have; s.t = c; s.rate = rate; }
+    }
+  }
+  clicks(at) {
+    if (!this.k.length || this.offset() === null) return;
+    for (let i = 0; i < 8; i++) {
+      const t = this.ctxAt(at + this.trim + i * 500); if (t < this.ctx.currentTime) continue;
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.frequency.value = i % 4 ? 1200 : 1800; o.connect(g); g.connect(this.meter);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.8, t + .002); g.gain.exponentialRampToValueAtTime(.001, t + .05);
+      o.start(t); o.stop(t + .06);
+    }
+  }
+  peak() { this.meter.getByteTimeDomainData(this.wave); let m = 0; for (const x of this.wave) m = Math.max(m, Math.abs(x - 128)); return m / 128; }
+}
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+function pulse(engine, el) {
+  let v = 0;
+  const f = () => { if (!calm.matches && !document.hidden) { v = Math.max(engine.peak(), v * .86); el.style.setProperty('--lv', v.toFixed(3)); } requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+}
+
+/* ---------- Host ---------- */
+function runHost() {
+  show('host'); keepAwake();
+  const engine = new Engine(() => 0);
+  pulse(engine, $('wall'));
+  const now = () => performance.now();
+  const speakers = new Map(), banned = new Set();
+  let queue = [], cur = null, state = { id: null, playing: false, startAt: 0 }, paused = 0, waiting = false, seeking = false, nextNum = 2, note = '';
+  let code = store(session, 'sw-code') || rid(6);
+  let online = false, peer = null;
+
+  /* connection */
+  const base = location.href.split('#')[0];
+  const canInvite = /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const warn = t => { $('warn').hidden = !t; $('warn').textContent = t || ''; };
+  function drawInvite() {
+    const url = base + '#' + code, q = qrcode(0, 'M'); q.addData(url); q.make();
+    for (const id of ['qrTile', 'qrBig']) $(id).innerHTML = q.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
+    $('codeSmall').textContent = 'or type ' + code; $('codeBig').textContent = code; $('link').textContent = url;
+  }
+  function open() {
+    store(session, 'sw-code', code); drawInvite();
+    peer = new Peer(PREFIX + code, PEER_OPTS);
+    let tries = 0;
+    peer.on('open', () => { online = true; warn(canInvite ? '' : 'This page is running from your own device, so other phones can’t open the code yet. Put it on a website first, such as GitHub Pages.'); });
+    peer.on('connection', accept);
+    peer.on('disconnected', () => { online = false; setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000); });
+    peer.on('error', e => {
+      if (e.type === 'unavailable-id' && !speakers.size) { peer.destroy(); code = rid(6); open(); }
+      else if (/network|server|socket/.test(e.type) && ++tries) warn('Can’t reach the internet to let new phones in. Phones that already joined keep playing. Trying again.');
+      else if (e.type === 'browser-incompatible') warn('This browser can’t connect to other phones. Try Chrome or Safari.');
+    });
+  }
+  function accept(conn) {
+    const key = String(conn.metadata?.key || '').slice(0, 40), label = conn.label;
+    if (!key || banned.has(key)) { conn.on('open', () => { try { conn.send(label === 'ctl' ? { t: 'kick' } : ''); } catch {} setTimeout(() => conn.close(), 300); }); return; }
+    if (label === 'ctl') conn.on('open', () => {
+      let s = speakers.get(key);
+      if (!s) { s = { key, num: nextNum++, on: true, vol: 100, trim: clamp(+conn.metadata.trim || 0, -400, 400) }; s.color = COLORS[(s.num - 1) % COLORS.length]; speakers.set(key, s); }
+      s.name = String(conn.metadata.name || '').slice(0, 20) || 'Phone ' + s.num;
+      if (s.ctl && s.ctl !== conn) s.ctl.close();
+      s.ctl = conn; s.seen = now(); s.ready = null; s.prog = 0;
+      conn.send({ t: 'welcome', num: s.num, color: s.color, name: s.name });
+      sendCfg(s); sendState(s); draw();
+      conn.on('data', m => heard(s, conn, m));
+      conn.on('close', () => { if (s.ctl === conn) { s.ctl = null; draw(); settle(); } });
+    });
+    else if (label === 'file') conn.on('open', () => {
+      const go = () => { const s = speakers.get(key); if (!s) return setTimeout(go, 100); s.file = conn; s.sent = new Set(); s.busy = false; pump(s); conn.on('close', () => { if (s.file === conn) s.file = null; }); };
+      go();
+    });
+  }
+  function heard(s, conn, m) {
+    if (!m || typeof m !== 'object') return;
+    s.seen = now();
+    if (m.t === 'ping') return conn.send({ t: 'pong', a: m.a, b: now() });
+    if (m.t === 'got') { s.prog = clamp(+m.p || 0, 0, 1); s.progId = m.id; }
+    if (m.t === 'ready') s.ready = m.id;
+    if (m.t === 'bad') { s.ready = m.id; s.bad = m.id; }
+    if (m.t === 'bye') { speakers.delete(s.key); s.ctl?.close(); s.file?.close(); }
+    draw(); settle();
+  }
+  const say = (s, m) => { if (s.ctl?.open) try { s.ctl.send(m); } catch {} };
+  const sendCfg = s => say(s, { t: 'cfg', on: s.on, vol: s.vol / 100, trim: s.trim });
+  const sendState = s => say(s, { t: 'state', ...state, name: cur?.name || '', waiting });
+  const broadcast = () => { for (const s of speakers.values()) sendState(s); };
+
+  /* song files go phone to phone, current song first */
+  const wanted = () => { const i = Math.max(0, queue.indexOf(cur)); return queue.slice(i, i + AHEAD); };
+  async function pump(s) {
+    if (s.busy || !s.file?.open) return;
+    const conn = s.file, want = wanted(), ids = want.map(t => t.id);
+    for (const id of s.sent) if (!ids.includes(id)) s.sent.delete(id);
+    const tr = want.find(t => !s.sent.has(t.id));
+    try { conn.send(JSON.stringify({ keep: ids })); } catch { return; }
+    if (!tr) return;
+    s.busy = true; s.sent.add(tr.id);
+    try {
+      conn.send(JSON.stringify({ file: tr.id, size: tr.bytes.byteLength }));
+      for (let o = 0; o < tr.bytes.byteLength; o += CHUNK) {
+        while (conn.open && conn.dataChannel.bufferedAmount > 1 << 20) await new Promise(r => setTimeout(r, 15));
+        if (!conn.open || s.file !== conn) return;
+        conn.send(tr.bytes.slice(o, o + CHUNK));
+      }
+    } catch { s.sent.delete(tr.id); }
+    finally { if (s.file === conn) { s.busy = false; setTimeout(() => pump(s), 50); } }
+  }
+  const pumpAll = () => { for (const s of speakers.values()) pump(s); };
+
+  /* playback */
+  const position = () => !cur ? 0 : state.playing ? clamp((now() - state.startAt) / 1000, 0, cur.dur) : paused;
+  function commit(playing, pos) {
+    paused = pos;
+    state = { id: cur ? cur.id : null, playing, startAt: playing ? now() + LEAD - pos * 1000 : 0 };
+    engine.state = state; engine.tick(); broadcast(); draw();
+  }
+  const late = () => [...speakers.values()].filter(s => s.on && s.ctl?.open && s.ready !== cur?.id);
+  const hostReady = () => cur && engine.bufId === cur.id;
+  function settle() { if (waiting && hostReady() && !late().length) { waiting = false; commit(true, paused); } }
+  async function choose(tr, autoplay = true) {
+    cur = tr; waiting = false; note = '';
+    if (!tr) { engine.pendingId = null; return commit(false, 0); }
+    waiting = autoplay; commit(false, 0); pumpAll();
+    if (engine.bufId !== tr.id) {
+      try { await engine.decode(tr.id, tr.bytes.slice(0)); }
+      catch { if (cur === tr) { const i = queue.indexOf(tr); queue.splice(i, 1); choose(queue[i] || null, autoplay && !!queue[i]); note = 'Couldn’t read “' + tr.name + '”, so it was skipped.'; draw(); } return; }
+    }
+    draw(); settle();
+  }
+  const step = d => { const i = queue.indexOf(cur); if (d < 0 && position() > 4) return seekTo(0); const t = queue[i + d]; if (t) choose(t); else if (d > 0) { waiting = false; commit(false, 0); } };
+  function seekTo(p) { if (cur) commit(state.playing, clamp(p, 0, cur.dur)); }
+  function toggle() {
+    engine.ctx.resume();
+    if (!cur) return queue[0] && choose(queue[0]);
+    if (state.playing) return commit(false, position());
+    if (waiting) { waiting = false; return hostReady() ? commit(true, paused) : draw(); }   // second tap: start without the slow phones
+    waiting = true; broadcast(); draw(); settle();
+  }
+  setInterval(() => {
+    if (state.playing && cur && now() - state.startAt > cur.dur * 1000 + 150) step(1);
+    for (const s of speakers.values()) { const away = !s.ctl?.open || now() - s.seen > 9000; if (away !== s.away) { s.away = away; draw(); } }
+    const p = position();
+    if (!seeking) $('seek').value = p;
+    $('pos').textContent = mmss(seeking ? +$('seek').value : p);
+  }, 250);
+
+  /* songs */
+  const measure = blob => new Promise((ok, no) => {
+    const a = new Audio(), u = URL.createObjectURL(blob), end = f => { clearTimeout(t); URL.revokeObjectURL(u); f(); };
+    const t = setTimeout(() => end(no), 8000);
+    a.preload = 'metadata'; a.onloadedmetadata = () => end(() => ok(a.duration)); a.onerror = () => end(no); a.src = u;
+  });
+  async function addBlob(blob, name) {
+    let dur;
+    try { dur = await measure(blob); } catch { note = 'Couldn’t read “' + name + '”. Try an MP3 or M4A file.'; return draw(); }
+    if (!(dur < MAX_MIN * 60)) { note = '“' + name + '” is over ' + MAX_MIN + ' minutes, which is too long for phones to hold.'; return draw(); }
+    const tr = { id: rid(8), name, dur, bytes: await blob.arrayBuffer() };
+    queue.push(tr); note = '';
+    if (!cur) choose(tr, false); else { pumpAll(); draw(); }
+  }
+  async function demoBlob() {
+    const sr = 22050, beat = 60 / 112, bars = 24, len = bars * 4 * beat, c = new OfflineAudioContext(1, Math.ceil(sr * len), sr);
+    const hit = (t, f0, f1, d, v, type = 'sine') => { const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + d); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + d); };
+    const nb = c.createBuffer(1, sr, sr), nd = nb.getChannelData(0); for (let i = 0; i < sr; i++) nd[i] = Math.random() * 2 - 1;
+    const hiss = (t, d, v) => { const s = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 5000; s.buffer = nb; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d); s.connect(f); f.connect(g); g.connect(c.destination); s.start(t); s.stop(t + d); };
+    const roots = [220, 174.6, 261.6, 196];
+    for (let b = 0; b < bars * 4; b++) {
+      const t = b * beat, r = roots[(b >> 2) % 4];
+      hit(t, 150, 45, .28, .75); hiss(t + beat / 2, .06, .25); if (b % 2) hiss(t, .16, .45);
+      hit(t + beat / 2, r / 2, r / 2.02, .22, .28, 'triangle');
+      if (b > 7) [1, 1.5, 2, 3][b % 4] && hit(t, r * [1, 1.5, 2, 3][b % 4] * 2, r * [1, 1.5, 2, 3][b % 4] * 2.001, .3, .14, 'triangle');
+    }
+    const d = (await c.startRendering()).getChannelData(0), v = new DataView(new ArrayBuffer(44 + d.length * 2));
+    const w = (o, s) => [...s].forEach((x, i) => v.setUint8(o + i, x.charCodeAt(0)));
+    w(0, 'RIFF'); v.setUint32(4, 36 + d.length * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, d.length * 2, true);
+    for (let i = 0; i < d.length; i++) v.setInt16(44 + i * 2, clamp(d[i], -1, 1) * 32767, true);
+    return new Blob([v.buffer], { type: 'audio/wav' });
+  }
+
+  /* drawing */
+  const me = { num: 1, name: 'This phone', color: '#ffffff', on: true, vol: 100, trim: 0, me: true };
+  const all = () => [me, ...[...speakers.values()].sort((a, b) => a.num - b.num)];
+  const tiles = new Map();
+  let adj = null;
+  function apply(s) { if (s.me) { engine.level(s.on ? s.vol / 100 : 0); if (engine.trim !== s.trim) { engine.trim = s.trim; engine.tick(); } } else sendCfg(s); }
+  function status(s) {
+    if (!s.me && (!s.ctl?.open || s.away)) return 'Lost, reconnecting';
+    if (!s.on) return 'Off';
+    if (!cur) return 'Ready';
+    if (s.bad === cur.id) return 'Can’t play this file';
+    if (s.me ? !hostReady() : s.ready !== cur.id) return !s.me && s.progId === cur.id && s.prog < 1 ? 'Getting song ' + Math.round(s.prog * 100) + '%' : 'Loading';
+    return state.playing ? 'Playing' : 'Ready';
+  }
+  function tileFor(s) {
+    const d = document.createElement('div'); d.className = 'tile'; d.style.setProperty('--c', s.color);
+    const sw = document.createElement('button'); sw.className = 'sw'; sw.append(cone());
+    const num = document.createElement('span'); num.className = 'num'; num.textContent = s.num; sw.append(num);
+    sw.onclick = () => { s.on = !s.on; apply(s); draw(); settle(); };
+    const meta = document.createElement('div'); meta.className = 'meta';
+    const txt = document.createElement('div'); txt.className = 'grow';
+    const nm = document.createElement('div'); nm.className = 'nm'; const st = document.createElement('div'); st.className = 'st'; txt.append(nm, st);
+    const ad = document.createElement('button'); ad.className = 'adj';
+    ad.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>';
+    ad.onclick = () => openAdj(s);
+    meta.append(txt, ad); d.append(sw, meta);
+    return { d, sw, nm, st, ad };
+  }
+  const PLAY = '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3l15 9-15 9z"/></svg>', PAUSE = '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>';
+  let icon = '';
+  function draw() {
+    const list = all();
+    for (const [s, t] of tiles) if (!list.includes(s)) { t.d.remove(); tiles.delete(s); }
+    for (const s of list) {
+      let t = tiles.get(s); if (!t) { tiles.set(s, t = tileFor(s)); $('wall').insertBefore(t.d, $('qrCell')); }
+      t.d.classList.toggle('off', !s.on || !!s.away);
+      t.nm.textContent = s.name; t.st.textContent = status(s);
+      t.sw.setAttribute('aria-pressed', s.on); t.sw.setAttribute('aria-label', s.name + ' speaker'); t.ad.setAttribute('aria-label', 'Adjust ' + s.name);
+    }
+    const here = list.filter(s => s.me || !s.away), on = here.filter(s => s.on).length;
+    $('count').textContent = here.length === 1 ? 'Just this phone so far' : on + ' of ' + here.length + ' speakers on';
+    $('empty').hidden = !!queue.length;
+    $('queue').replaceChildren(...queue.map(tr => {
+      const li = document.createElement('li'); if (tr === cur) li.className = 'now';
+      const b = document.createElement('button'); b.className = 'pick'; b.onclick = () => { engine.ctx.resume(); choose(tr); };
+      const n = document.createElement('span'), d = document.createElement('span'); n.textContent = tr.name; d.textContent = mmss(tr.dur); b.append(n, d);
+      const x = document.createElement('button'); x.className = 'rm'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + tr.name);
+      x.onclick = () => { const i = queue.indexOf(tr), was = state.playing || waiting; queue.splice(i, 1); if (tr === cur) choose(queue[i] || queue[i - 1] || null, was && !!queue[i]); else { pumpAll(); draw(); } };
+      li.append(b, x); return li;
+    }));
+    const n = late().length, ic = state.playing ? PAUSE : PLAY;
+    if (icon !== ic) { $('play').innerHTML = icon = ic; $('play').setAttribute('aria-label', state.playing ? 'Pause' : 'Play'); }
+    $('play').disabled = !queue.length; $('seek').disabled = !cur;
+    const i = queue.indexOf(cur); $('next').disabled = !queue[i + 1]; $('prev').disabled = !cur;
+    $('seek').max = cur ? cur.dur : 1; $('dur').textContent = mmss(cur?.dur);
+    $('title').textContent = cur ? cur.name : 'No song yet';
+    $('msg').textContent = note || (!cur ? 'Add a song to begin' : waiting ? (n ? 'Waiting for ' + n + (n === 1 ? ' phone' : ' phones') + '. Tap play to start now' : 'Getting ready') : state.playing ? 'Playing on ' + on + (on === 1 ? ' speaker' : ' speakers') : 'Ready to play');
+  }
+  function openAdj(s) {
+    adj = s; $('adjName').textContent = s.name; $('kick').hidden = !!s.me; $('vol').value = s.vol; $('trim').value = s.trim; labels(); $('adjD').showModal();
+  }
+  const labels = () => { $('volV').textContent = adj.vol + '%'; $('trimV').textContent = adj.trim ? Math.abs(adj.trim) + ' ms ' + (adj.trim > 0 ? 'later' : 'earlier') : 'No change'; };
+  const setTrim = v => { adj.trim = clamp(v, -400, 400); $('trim').value = adj.trim; labels(); clearTimeout(setTrim.t); setTrim.t = setTimeout(apply, 120, adj); };
+  $('vol').oninput = e => { adj.vol = +e.target.value; labels(); apply(adj); };
+  $('trim').oninput = e => setTrim(+e.target.value);
+  $('tm').onclick = () => setTrim(adj.trim - 5); $('tp').onclick = () => setTrim(adj.trim + 5);
+  $('clicks').onclick = () => { const at = now() + LEAD; engine.clicks(at); if (adj.me) for (const s of speakers.values()) say(s, { t: 'clicks', at }); else say(adj, { t: 'clicks', at }); };
+  $('kick').onclick = () => { const s = adj; banned.add(s.key); say(s, { t: 'kick' }); speakers.delete(s.key); setTimeout(() => { s.ctl?.close(); s.file?.close(); }, 400); $('adjD').close(); draw(); settle(); };
+  for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close();
+  $('invite').onclick = $('qrTile').onclick = () => $('inviteD').showModal();
+  $('copy').onclick = async () => { try { await navigator.clipboard.writeText($('link').textContent); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Hold the link to copy'; } setTimeout(() => $('copy').textContent = 'Copy link', 2000); };
+  const setAll = v => { for (const s of all()) { s.on = v; apply(s); } draw(); settle(); };
+  $('allOn').onclick = () => setAll(true); $('allOff').onclick = () => setAll(false);
+  $('add').onclick = () => $('files').click();
+  $('files').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; for (const f of fs) await addBlob(f, f.name.replace(/\.[^.]+$/, '')); };
+  $('demo').onclick = async () => { $('demo').disabled = true; await addBlob(await demoBlob(), 'Demo beat'); $('demo').disabled = false; };
+  $('play').onclick = toggle; $('next').onclick = () => step(1); $('prev').onclick = () => queue.indexOf(cur) > 0 || position() > 4 ? step(-1) : seekTo(0);
+  $('seek').oninput = () => { seeking = true; }; $('seek').onchange = e => { seeking = false; seekTo(+e.target.value); };
+  addEventListener('beforeunload', e => { if (queue.length) e.preventDefault(); });
+  open(); draw();
+  window.__sw = { engine, speakers, get state() { return state; } };
+}
+
+/* ---------- Guest ---------- */
+function runGuest(code) {
+  show('guest');
+  const box = $('guest'); $('gConeBox').prepend(cone());
+  $('gSub').textContent = 'Room ' + code; $('gName').value = store(local, 'sw-name') || '';
+  let key = store(session, 'sw-key'); if (!key) store(session, 'sw-key', key = rid(16));
+  let engine = null, peer = null, ctl = null, file = null, gone = false, linked = false, seen = 0, state = {}, cfg = { on: true, vol: 1, trim: 0 }, pings = [], off = null, decoding = null, retry = 0, failed = null;
+  const songs = new Map(); let inc = null;
+  const say = m => { if (ctl?.open) try { ctl.send(m); } catch {} };
+
+  function draw() {
+    box.classList.toggle('off', gone || !linked || !cfg.on);
+    $('gState').textContent = gone ? 'You’ve left' : !linked ? 'Connecting' : !cfg.on ? 'Off for now' : failed === state.id && state.id ? 'Can’t play this one' : state.playing ? 'You’re playing' : 'You’re a speaker';
+    $('gSub').textContent = gone || (!linked ? retry > 2 ? 'Can’t find room ' + code + '. Check that the host’s page is open and you’re on the same Wi-Fi.' : 'Looking for room ' + code : !cfg.on ? 'The host switched this phone off.' : state.waiting ? 'Getting the song ready' : state.playing ? '' : 'Waiting for the host to press play.');
+    $('gSong').textContent = linked && !gone && state.name || '';
+  }
+  function better() { let b = null; for (const p of pings) if (!b || p.rtt < b.rtt) b = p; if (b) off = b.off; }
+  async function prepare() {
+    const id = state.id;
+    if (!id || decoding === id) return;
+    if (engine.bufId === id) return say({ t: 'ready', id });
+    const bytes = songs.get(id); if (!bytes) return;
+    decoding = id;
+    try { if (await engine.decode(id, bytes.slice(0))) say({ t: 'ready', id }); }
+    catch { failed = id; say({ t: 'bad', id }); draw(); }
+    decoding = null; if (state.id !== id) prepare();
+  }
+  function onCtl(m) {
+    if (!m || typeof m !== 'object') return;
+    seen = performance.now();
+    if (m.t === 'pong') { const t = performance.now(), rtt = t - m.a; pings.push({ rtt, off: m.b - (m.a + t) / 2 }); if (pings.length > 14) pings.shift(); better(); return; }
+    if (m.t === 'welcome') { linked = true; retry = 0; $('gNum').textContent = m.num; if (/^#[0-9a-f]{6}$/i.test(m.color)) document.documentElement.style.setProperty('--c', m.color); }
+    if (m.t === 'cfg') { cfg = m; engine.level(m.on ? clamp(+m.vol || 0, 0, 1) : 0); if (engine.trim !== m.trim) { engine.trim = +m.trim || 0; store(local, 'sw-trim', engine.trim); engine.tick(); } }
+    if (m.t === 'state') { state = m; engine.state = m; engine.tick(); prepare(); }
+    if (m.t === 'clicks') engine.clicks(+m.at);
+    if (m.t === 'kick') return leave('The host removed this phone.');
+    draw();
+  }
+  function onFile(d) {
+    if (typeof d === 'string') {
+      let m; try { m = JSON.parse(d); } catch { return; }
+      if (m.keep) for (const id of songs.keys()) if (!m.keep.includes(id)) songs.delete(id);
+      if (m.file) inc = { id: m.file, buf: new Uint8Array(m.size), at: 0, said: 0 };
+      return;
+    }
+    if (!inc) return;
+    const u = new Uint8Array(d); inc.buf.set(u, inc.at); inc.at += u.length;
+    const p = inc.at / inc.buf.length;
+    if (p >= 1 || p - inc.said > .1) { inc.said = p; say({ t: 'got', id: inc.id, p }); }
+    if (p >= 1) { songs.set(inc.id, inc.buf.buffer); inc = null; prepare(); }
+  }
+  function dial() {
+    if (gone || !peer || peer.destroyed || peer.disconnected) return;
+    ctl?.close(); file?.close(); inc = null; pings = []; seen = performance.now(); retry++;
+    const metadata = { key, name: $('gName').value.trim(), trim: +store(local, 'sw-trim') || 0 };
+    const c = ctl = peer.connect(PREFIX + code, { label: 'ctl', serialization: 'json', reliable: true, metadata });
+    const f = file = peer.connect(PREFIX + code, { label: 'file', serialization: 'raw', reliable: true, metadata });
+    c.on('open', () => { for (let i = 0; i < 12; i++) setTimeout(() => say({ t: 'ping', a: performance.now() }), i * 90); });
+    c.on('data', m => { if (c === ctl) onCtl(m); }); f.on('data', d => { if (f === file) onFile(d); });
+    c.on('close', () => { if (c === ctl) { linked = false; draw(); } });
+    draw();
+  }
+  function leave(why) {
+    if (gone) return; gone = why; engine.state = null; engine.tick(); setTimeout(() => peer?.destroy(), 300);
+    $('gLive').hidden = false; $('gLeave').textContent = 'Join again'; $('gLeave').onclick = () => { store(session, 'sw-key', ''); location.reload(); }; draw();
+  }
+  $('gForm').onsubmit = e => {
+    e.preventDefault(); $('gName').blur(); store(local, 'sw-name', $('gName').value.trim());
+    engine = new Engine(() => off); pulse(engine, $('gConeBox')); keepAwake();
+    $('gForm').hidden = true; $('gLive').hidden = false; draw();
+    peer = new Peer(PEER_OPTS);
+    peer.on('open', () => { if (!linked) dial(); });
+    peer.on('disconnected', () => setTimeout(() => { if (!gone && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000));
+    peer.on('error', er => { if (er.type === 'browser-incompatible') leave('This browser can’t connect. Try Chrome or Safari.'); });
+    setInterval(() => {
+      if (gone) return;
+      if (linked && performance.now() - seen < 9000) return say({ t: 'ping', a: performance.now() });
+      if (performance.now() - seen > 6000) { linked = false; draw(); dial(); }
+    }, 2000);
+    $('gLeave').onclick = () => { say({ t: 'bye' }); leave('Thanks for the sound.'); };
+    window.__sw = { engine, get off() { return off; }, get state() { return state; } };
+  };
+}
+
+/* ---------- Start ---------- */
+const clean = s => s.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6);
+const start = clean(location.hash);
+addEventListener('hashchange', () => location.reload());
+if (!window.Peer || !window.qrcode) { show('home'); $('hostBtn').disabled = true; $('home').querySelector('p').textContent = 'Part of this page didn’t load. Check your internet connection and refresh.'; }
+else if (start.length === 6) runGuest(start);
+else show('home');
+for (const c of ['#ff6a3d', '#4fb7e8', '#f58bb4']) { const d = document.createElement('div'); d.style.setProperty('--c', c); d.append(cone()); $('stack').append(d); }
+$('hostBtn').onclick = runHost;
+$('joinForm').onsubmit = e => { e.preventDefault(); const c = clean($('code').value); if (c.length === 6) location.hash = c; else $('code').focus(); };
+}
+</script>
+</body>
+</html>
