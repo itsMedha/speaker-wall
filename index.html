@@ -561,14 +561,19 @@ function runGuest(code) {
   const box = $('guest'); $('gConeBox').prepend(cone());
   $('gSub').textContent = 'Room ' + code; $('gName').value = store(local, 'sw-name') || '';
   let key = store(session, 'sw-key'); if (!key) store(session, 'sw-key', key = rid(16));
-  let engine = null, peer = null, ctl = null, file = null, gone = false, linked = false, seen = 0, state = {}, cfg = { on: true, vol: 1, trim: 0 }, pings = [], off = null, decoding = null, retry = 0, failed = null;
+  let engine = null, peer = null, ctl = null, file = null, gone = false, linked = false, seen = 0, state = {}, cfg = { on: true, vol: 1, trim: 0 }, pings = [], off = null, decoding = null, retry = 0, failed = null, why = '';
   const songs = new Map(); let inc = null;
   const say = m => { if (ctl?.open) try { ctl.send(m); } catch {} };
 
+  const WHY = {
+    broker: 'Can’t reach the connection service. Check that this phone has internet. Trying again.',
+    room: 'There’s no room ' + code + ' right now. Check that the host’s page is open, or scan the code again.',
+    direct: 'Found the room, but this phone can’t reach the host’s phone. Join the same Wi-Fi as the host, or the host’s hotspot, and turn off any VPN. Trying again.'
+  };
   function draw() {
     box.classList.toggle('off', gone || !linked || !cfg.on);
     $('gState').textContent = gone ? 'You’ve left' : !linked ? 'Connecting' : !cfg.on ? 'Off for now' : failed === state.id && state.id ? 'Can’t play this one' : state.playing ? 'You’re playing' : 'You’re a speaker';
-    $('gSub').textContent = gone || (!linked ? retry > 2 ? 'Can’t find room ' + code + '. Check that the host’s page is open and you’re on the same Wi-Fi.' : 'Looking for room ' + code : !cfg.on ? 'The host switched this phone off.' : state.waiting ? 'Getting the song ready' : state.playing ? '' : 'Waiting for the host to press play.');
+    $('gSub').textContent = gone || (!linked ? WHY[why] || 'Looking for room ' + code : !cfg.on ? 'The host switched this phone off.' : state.waiting ? 'Getting the song ready' : state.playing ? '' : 'Waiting for the host to press play.');
     $('gSong').textContent = linked && !gone && state.name || '';
   }
   function better() { let b = null; for (const p of pings) if (!b || p.rtt < b.rtt) b = p; if (b) off = b.off; }
@@ -586,7 +591,7 @@ function runGuest(code) {
     if (!m || typeof m !== 'object') return;
     seen = performance.now();
     if (m.t === 'pong') { const t = performance.now(), rtt = t - m.a; pings.push({ rtt, off: m.b - (m.a + t) / 2 }); if (pings.length > 14) pings.shift(); better(); return; }
-    if (m.t === 'welcome') { linked = true; retry = 0; $('gNum').textContent = m.num; if (/^#[0-9a-f]{6}$/i.test(m.color)) document.documentElement.style.setProperty('--c', m.color); }
+    if (m.t === 'welcome') { linked = true; retry = 0; why = ''; $('gNum').textContent = m.num; if (/^#[0-9a-f]{6}$/i.test(m.color)) document.documentElement.style.setProperty('--c', m.color); }
     if (m.t === 'cfg') { cfg = m; engine.level(m.on ? clamp(+m.vol || 0, 0, 1) : 0); if (engine.trim !== m.trim) { engine.trim = +m.trim || 0; store(local, 'sw-trim', engine.trim); engine.tick(); } }
     if (m.t === 'state') { state = m; engine.state = m; engine.tick(); prepare(); }
     if (m.t === 'clicks') engine.clicks(+m.at);
@@ -615,6 +620,7 @@ function runGuest(code) {
     c.on('open', () => { for (let i = 0; i < 12; i++) setTimeout(() => say({ t: 'ping', a: performance.now() }), i * 90); });
     c.on('data', m => { if (c === ctl) onCtl(m); }); f.on('data', d => { if (f === file) onFile(d); });
     c.on('close', () => { if (c === ctl) { linked = false; draw(); } });
+    setTimeout(() => { if (c === ctl && !linked && !gone && why !== 'room') { why = 'direct'; draw(); } }, 9000);
     draw();
   }
   function leave(why) {
@@ -626,13 +632,18 @@ function runGuest(code) {
     engine = new Engine(() => off); pulse(engine, $('gConeBox')); keepAwake();
     $('gForm').hidden = true; $('gLive').hidden = false; draw();
     peer = new Peer(PEER_OPTS);
-    peer.on('open', () => { if (!linked) dial(); });
+    peer.on('open', () => { clearTimeout(slow); if (why === 'broker') why = ''; if (!linked) dial(); });
+    const slow = setTimeout(() => { why = 'broker'; draw(); }, 7000);
     peer.on('disconnected', () => setTimeout(() => { if (!gone && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000));
-    peer.on('error', er => { if (er.type === 'browser-incompatible') leave('This browser can’t connect. Try Chrome or Safari.'); });
+    peer.on('error', er => {
+      if (er.type === 'peer-unavailable' && !linked) { why = 'room'; draw(); seen = performance.now() - 11000; }
+      if (/network|server|socket/.test(er.type) && !linked) { why = 'broker'; draw(); }
+      if (er.type === 'browser-incompatible') leave('This browser can’t connect. Try Chrome or Safari.');
+    });
     setInterval(() => {
       if (gone) return;
       if (linked && performance.now() - seen < 9000) return say({ t: 'ping', a: performance.now() });
-      if (performance.now() - seen > 6000) { linked = false; draw(); dial(); }
+      if (performance.now() - seen > (linked ? 6000 : 15000)) { linked = false; if (why === 'room') why = ''; draw(); dial(); }
     }, 2000);
     $('gLeave').onclick = () => { say({ t: 'bye' }); leave('Thanks for the sound.'); };
     window.__sw = { engine, get off() { return off; }, get state() { return state; } };
